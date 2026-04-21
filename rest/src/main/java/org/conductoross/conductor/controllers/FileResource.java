@@ -57,9 +57,10 @@ public class FileResource {
         return fileStorageService.confirmUpload(fileId);
     }
 
-    @GetMapping("/{fileId}/download-url")
+    @GetMapping("/{workflowId}/{fileId}/download-url")
     @Operation(summary = "Get presigned download URL")
-    public FileDownloadUrlResponse getDownloadUrl(@PathVariable("fileId") String fileId) {
+    public FileDownloadUrlResponse getDownloadUrl(
+            @PathVariable("workflowId") String workflowId, @PathVariable("fileId") String fileId) {
         return fileStorageService.getDownloadUrl(fileId);
     }
 

@@ -77,7 +77,7 @@ public class FileResourceTest {
         expected.setDownloadUrl("https://s3/download");
         when(fileStorageService.getDownloadUrl(FILE_ID)).thenReturn(expected);
 
-        FileDownloadUrlResponse result = fileResource.getDownloadUrl(FILE_ID);
+        FileDownloadUrlResponse result = fileResource.getDownloadUrl("wf-1", FILE_ID);
         assertEquals("https://s3/download", result.getDownloadUrl());
     }
 
