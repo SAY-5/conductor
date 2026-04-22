@@ -38,6 +38,8 @@ import com.netflix.conductor.core.exception.NotFoundException;
 @EnableConfigurationProperties(FileStorageProperties.class)
 public class FileStorageServiceImpl implements FileStorageService {
 
+    private static final String STORAGE_PATH = "files/%s/%s";
+
     private final FileStorage fileStorage;
     private final FileMetadataDAO fileMetadataDAO;
     private final FileStorageProperties properties;
@@ -56,7 +58,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         validateFileSize(request.getFileSize());
 
         String fileId = UUID.randomUUID().toString();
-        String storagePath = "files/%s/%s".formatted(fileId, request.getFileName());
+        String storagePath = STORAGE_PATH.formatted(fileId, request.getFileName());
 
         FileModel model =
                 FileModelConverter.toFileModel(

@@ -12,9 +12,12 @@
  */
 package io.conductor.e2e.filestorage;
 
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
+import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.netflix.conductor.client.http.ConductorClient;
@@ -22,36 +25,31 @@ import com.netflix.conductor.client.http.ConductorClientRequest;
 import com.netflix.conductor.client.http.ConductorClientRequest.Method;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import io.conductor.e2e.util.ApiUtil;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * E2E tests for file storage REST API. Requires: Conductor server with file-storage.enabled=true +
- * storage backend.
+ * E2E tests for the file-storage REST API (server with {@code conductor.file-storage.enabled=true},
+ * {@code type=local}). A bind mount shares the server's storage directory with the host so the
+ * {@code file:///...} URIs returned by the API resolve on both sides.
  *
- * <p>Run via: e2e/run_tests-file-storage.sh Or: RUN_E2E=true ./gradlew :conductor-e2e:test --tests
- * "io.conductor.e2e.filestorage.*"
+ * <p>Run via: {@code e2e/run_tests-es8.sh}.
  */
 class FileStorageE2ETest {
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final String PREFIX = "conductor://file/";
 
-    private static ConductorClient client;
-
-    @BeforeAll
-    static void setUp() {
-        String serverHost =
-                System.getProperty(
-                        "SERVER_ROOT_URI",
-                        System.getenv().getOrDefault("SERVER_ROOT_URI", "http://localhost:8000"));
-        String basePath = serverHost.endsWith("/api") ? serverHost : serverHost + "/api";
-        client = ConductorClient.builder().basePath(basePath).readTimeout(30_000).build();
-    }
+    private static final ConductorClient client = ApiUtil.CLIENT;
 
     @Test
-    void testCreateFileReturnsFileHandleId() {
-        Map<String, Object> response = createTestFile("test.pdf", "application/pdf", 1024);
+    void createFileReturnsFileHandleIdAndUploadUrl() {
+        Map<String, Object> response = createFile("test.pdf", "application/pdf", 1024, "wf-1");
 
         assertNotNull(response.get("fileHandleId"));
         assertTrue(response.get("fileHandleId").toString().startsWith(PREFIX));
@@ -63,146 +61,179 @@ class FileStorageE2ETest {
     }
 
     @Test
-    void testGetUploadUrlReturnsFreshUrl() {
-        Map<String, Object> created = createTestFile("data.bin", "application/octet-stream", 512);
+    void getUploadUrlReturnsFreshUrl() {
+        Map<String, Object> created =
+                createFile("data.bin", "application/octet-stream", 512, "wf-1");
         String fileId = fileIdFromResponse(created);
 
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.GET)
-                        .path("/files/" + fileId + "/upload-url")
-                        .build();
-        Map<String, Object> urlResponse = client.execute(request, MAP_TYPE).getData();
+        Map<String, Object> urlResponse =
+                client.execute(
+                                ConductorClientRequest.builder()
+                                        .method(Method.GET)
+                                        .path("/files/" + fileId + "/upload-url")
+                                        .build(),
+                                MAP_TYPE)
+                        .getData();
 
         assertEquals(created.get("fileHandleId"), urlResponse.get("fileHandleId"));
         assertNotNull(urlResponse.get("uploadUrl"));
     }
 
     @Test
-    void testGetFileMetadata() {
-        Map<String, Object> created = createTestFile("doc.txt", "text/plain", 256);
+    void getFileMetadataReflectsCreate() {
+        Map<String, Object> created = createFile("doc.txt", "text/plain", 256, "wf-1");
         String fileId = fileIdFromResponse(created);
 
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.GET)
-                        .path("/files/" + fileId)
-                        .build();
-        Map<String, Object> handle = client.execute(request, MAP_TYPE).getData();
+        Map<String, Object> handle =
+                client.execute(
+                                ConductorClientRequest.builder()
+                                        .method(Method.GET)
+                                        .path("/files/" + fileId)
+                                        .build(),
+                                MAP_TYPE)
+                        .getData();
 
         assertEquals(created.get("fileHandleId"), handle.get("fileHandleId"));
         assertEquals("doc.txt", handle.get("fileName"));
         assertEquals("text/plain", handle.get("contentType"));
         assertEquals("UPLOADING", handle.get("uploadStatus"));
+        assertNotNull(handle.get("storageType"));
     }
 
     @Test
-    void testFileNotFoundReturns404() {
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.GET)
-                        .path("/files/nonexistent-uuid")
-                        .build();
+    void fileNotFoundReturns404() {
         try {
-            client.execute(request, MAP_TYPE);
+            client.execute(
+                    ConductorClientRequest.builder()
+                            .method(Method.GET)
+                            .path("/files/nonexistent-file-id-" + UUID.randomUUID())
+                            .build(),
+                    MAP_TYPE);
             fail("Expected 404");
         } catch (Exception e) {
             assertTrue(
-                    e.getMessage().contains("404") || e.getMessage().contains("Not Found"),
+                    e.getMessage().contains("not found"),
                     "Expected 404 but got: " + e.getMessage());
         }
     }
 
     @Test
-    void testFileTooLargeRejected() {
+    void fileTooLargeRejected() {
         Map<String, Object> body =
                 Map.of(
                         "fileName", "huge.bin",
                         "contentType", "application/octet-stream",
-                        "fileSize", 6L * 1024 * 1024 * 1024);
-
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.POST)
-                        .path("/files")
-                        .body(body)
-                        .build();
+                        "fileSize", 6L * 1024 * 1024 * 1024,
+                        "workflowId", "wf-1");
         try {
-            client.execute(request, MAP_TYPE);
+            client.execute(
+                    ConductorClientRequest.builder()
+                            .method(Method.POST)
+                            .path("/files")
+                            .body(body)
+                            .build(),
+                    MAP_TYPE);
             fail("Expected 413");
         } catch (Exception e) {
             assertTrue(
-                    e.getMessage().contains("413")
-                            || e.getMessage().contains("too large")
-                            || e.getMessage().contains("PAYLOAD_TOO_LARGE"),
+                    e.getMessage().contains("exceeds maximum"),
                     "Expected 413 but got: " + e.getMessage());
         }
     }
 
     @Test
-    void testInitiateMultipartUpload() {
+    void initiateMultipartUpload() {
         Map<String, Object> created =
-                createTestFile("large.bin", "application/octet-stream", 200 * 1024 * 1024);
+                createFile("large.bin", "application/octet-stream", 200L * 1024 * 1024, "wf-1");
         String fileId = fileIdFromResponse(created);
 
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.POST)
-                        .path("/files/" + fileId + "/multipart")
-                        .build();
-        Map<String, Object> response = client.execute(request, MAP_TYPE).getData();
+        Map<String, Object> response =
+                client.execute(
+                                ConductorClientRequest.builder()
+                                        .method(Method.POST)
+                                        .path("/files/" + fileId + "/multipart")
+                                        .build(),
+                                MAP_TYPE)
+                        .getData();
 
         assertEquals(created.get("fileHandleId"), response.get("fileHandleId"));
         assertNotNull(response.get("uploadId"));
     }
 
     @Test
-    void testDownloadUrlRequiresUploadedStatus() {
+    void downloadUrlRequiresUploadedStatus() {
         Map<String, Object> created =
-                createTestFile("pending.bin", "application/octet-stream", 100);
+                createFile("pending.bin", "application/octet-stream", 100, "wf-1");
         String fileId = fileIdFromResponse(created);
 
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.GET)
-                        .path("/files/" + fileId + "/download-url")
-                        .build();
         try {
-            client.execute(request, MAP_TYPE);
+            client.execute(
+                    ConductorClientRequest.builder()
+                            .method(Method.GET)
+                            .path("/files/wf-1/" + fileId + "/download-url")
+                            .build(),
+                    MAP_TYPE);
             fail("Expected 400 — file not yet uploaded");
         } catch (Exception e) {
             assertTrue(
-                    e.getMessage().contains("400") || e.getMessage().contains("not yet uploaded"),
+                    e.getMessage().contains("not yet uploaded"),
                     "Expected 400 but got: " + e.getMessage());
         }
     }
 
     @Test
-    void testStorageTypeInMetadata() {
-        Map<String, Object> created = createTestFile("typed.bin", "application/octet-stream", 100);
+    void fullRoundTripLocalStorage() throws Exception {
+        byte[] payload = "the quick brown fox".getBytes();
+        Map<String, Object> created = createFile("rt.txt", "text/plain", payload.length, "wf-rt");
         String fileId = fileIdFromResponse(created);
+        String uploadUrl = created.get("uploadUrl").toString();
 
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.GET)
-                        .path("/files/" + fileId)
-                        .build();
-        Map<String, Object> handle = client.execute(request, MAP_TYPE).getData();
+        // file:// URI → resolve on this host (shared mount with server)
+        Path uploadPath = Path.of(URI.create(uploadUrl));
+        Files.createDirectories(uploadPath.getParent());
+        Files.write(uploadPath, payload);
 
-        assertNotNull(handle.get("storageType"));
+        Map<String, Object> confirm =
+                client.execute(
+                                ConductorClientRequest.builder()
+                                        .method(Method.POST)
+                                        .path("/files/" + fileId + "/upload-complete")
+                                        .build(),
+                                MAP_TYPE)
+                        .getData();
+        assertEquals("UPLOADED", confirm.get("uploadStatus"));
+
+        Map<String, Object> dl =
+                client.execute(
+                                ConductorClientRequest.builder()
+                                        .method(Method.GET)
+                                        .path("/files/wf-rt/" + fileId + "/download-url")
+                                        .build(),
+                                MAP_TYPE)
+                        .getData();
+        String downloadUrl = dl.get("downloadUrl").toString();
+        assertTrue(downloadUrl.startsWith("file:///"), "expected file:// URI, got: " + downloadUrl);
+
+        byte[] read = Files.readAllBytes(Path.of(URI.create(downloadUrl)));
+        assertArrayEquals(payload, read);
     }
 
-    private static Map<String, Object> createTestFile(
-            String fileName, String contentType, long fileSize) {
+    private static Map<String, Object> createFile(
+            String fileName, String contentType, long fileSize, String workflowId) {
         Map<String, Object> body =
-                Map.of("fileName", fileName, "contentType", contentType, "fileSize", fileSize);
-        ConductorClientRequest request =
-                ConductorClientRequest.builder()
-                        .method(Method.POST)
-                        .path("/files")
-                        .body(body)
-                        .build();
-        return client.execute(request, MAP_TYPE).getData();
+                Map.of(
+                        "fileName", fileName,
+                        "contentType", contentType,
+                        "fileSize", fileSize,
+                        "workflowId", workflowId);
+        return client.execute(
+                        ConductorClientRequest.builder()
+                                .method(Method.POST)
+                                .path("/files")
+                                .body(body)
+                                .build(),
+                        MAP_TYPE)
+                .getData();
     }
 
     private static String fileIdFromResponse(Map<String, Object> response) {
