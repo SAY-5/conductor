@@ -14,6 +14,8 @@ package org.conductoross.conductor.model.file;
 
 import java.util.Objects;
 
+import jakarta.validation.constraints.NotBlank;
+
 /** Payload for {@code POST /api/files} — describes the file the client intends to upload. */
 public class FileUploadRequest {
 
@@ -23,6 +25,7 @@ public class FileUploadRequest {
 
     private long fileSize;
 
+    @NotBlank(message = "workflowId is required")
     private String workflowId;
 
     private String taskId;

@@ -189,6 +189,15 @@ public interface ExecutionDAO {
             String workflowName, String correlationId, boolean includeTasks);
 
     /**
+     * @param parentWorkflowId the parent workflow id
+     * @return List of direct child workflows whose parentWorkflowId matches the given value.
+     *     Implementations that cannot search across workflows throw {@link
+     *     UnsupportedOperationException}; callers should check {@link #canSearchAcrossWorkflows()}
+     *     first.
+     */
+    List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId);
+
+    /**
      * @return true, if the DAO implementation is capable of searching across workflows false, if
      *     the DAO implementation cannot perform searches across workflows (and needs to use
      *     indexDAO)

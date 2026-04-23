@@ -40,6 +40,12 @@ public class FileStorageProperties {
     @DurationUnit(ChronoUnit.SECONDS)
     private Duration signedUrlExpiration = Duration.ofSeconds(60);
 
+    /**
+     * When set, any download request presenting this workflowId bypasses family scoping. Useful for
+     * shared reference files. Default: {@code null} (disabled).
+     */
+    private String defaultWorkflowId = null;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -70,5 +76,13 @@ public class FileStorageProperties {
 
     public void setSignedUrlExpiration(Duration signedUrlExpiration) {
         this.signedUrlExpiration = signedUrlExpiration;
+    }
+
+    public String getDefaultWorkflowId() {
+        return defaultWorkflowId;
+    }
+
+    public void setDefaultWorkflowId(String defaultWorkflowId) {
+        this.defaultWorkflowId = defaultWorkflowId;
     }
 }

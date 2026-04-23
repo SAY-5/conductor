@@ -451,6 +451,15 @@ public class MySQLExecutionDAO extends MySQLBaseDAO
     }
 
     @Override
+    public List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId) {
+        String GET_WORKFLOWS_BY_PARENT_ID =
+                "SELECT json_data FROM workflow WHERE JSON_UNQUOTE(JSON_EXTRACT(json_data, '$.parentWorkflowId')) = ?";
+        return queryWithTransaction(
+                GET_WORKFLOWS_BY_PARENT_ID,
+                q -> q.addParameter(parentWorkflowId).executeAndFetch(WorkflowModel.class));
+    }
+
+    @Override
     public boolean canSearchAcrossWorkflows() {
         return true;
     }

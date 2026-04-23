@@ -34,6 +34,9 @@ public interface FileStorageService {
     /**
      * Validates size, generates a new {@code fileId}, persists a {@code FileModel} with status
      * {@code UPLOADING}, and returns the response carrying a fresh presigned upload URL.
+     *
+     * <p>{@code workflowId} in the request is required. Throws {@link IllegalArgumentException} if
+     * blank.
      */
     FileUploadResponse createFile(@NotNull @Valid FileUploadRequest request);
 
@@ -46,8 +49,23 @@ public interface FileStorageService {
      */
     FileUploadCompleteResponse confirmUpload(@NotEmpty String fileId);
 
-    /** Issues a presigned download URL. Requires status {@code UPLOADED}. */
-    FileDownloadUrlResponse getDownloadUrl(@NotEmpty String fileId);
+    /**
+     * Issues a presigned download URL. Requires status {@code UPLOADED}.
+     *
+     * <p>Access control:
+     *
+     * <ul>
+     *   <li>The file must have a {@code workflowId} (files without one are forbidden).
+     *   <li>The caller's {@code workflowId} must belong to the same workflow family as the file's
+     *       owner (self, ancestors, or descendants — no depth limit).
+     *   <li>If {@code workflowId} equals the configured {@code
+     *       conductor.file-storage.default-workflow-id}, access is granted regardless of ownership.
+     * </ul>
+     *
+     * @throws com.netflix.conductor.core.exception.AccessForbiddenException if the caller is not in
+     *     the file's workflow family
+     */
+    FileDownloadUrlResponse getDownloadUrl(@NotEmpty String fileId, @NotNull String workflowId);
 
     /** Returns full file metadata. The server-internal {@code storagePath} is not exposed. */
     FileHandle getFileMetadata(@NotEmpty String fileId);

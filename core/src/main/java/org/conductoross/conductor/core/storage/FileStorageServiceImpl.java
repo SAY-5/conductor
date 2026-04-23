@@ -14,8 +14,10 @@ package org.conductoross.conductor.core.storage;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
+import org.checkerframework.checker.nullness.qual.NonNull;
 import org.conductoross.conductor.core.exception.FileStorageException;
 import org.conductoross.conductor.core.storage.converter.FileModelConverter;
 import org.conductoross.conductor.dao.FileMetadataDAO;
@@ -25,6 +27,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Service;
 
+import com.netflix.conductor.core.exception.AccessForbiddenException;
 import com.netflix.conductor.core.exception.ConflictException;
 import com.netflix.conductor.core.exception.NonTransientException;
 import com.netflix.conductor.core.exception.NotFoundException;
@@ -43,18 +46,24 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileStorage fileStorage;
     private final FileMetadataDAO fileMetadataDAO;
     private final FileStorageProperties properties;
+    private final WorkflowFamilyResolver workflowFamilyResolver;
 
     public FileStorageServiceImpl(
             FileStorage fileStorage,
             FileMetadataDAO fileMetadataDAO,
-            FileStorageProperties properties) {
+            FileStorageProperties properties,
+            WorkflowFamilyResolver workflowFamilyResolver) {
         this.fileStorage = fileStorage;
         this.fileMetadataDAO = fileMetadataDAO;
         this.properties = properties;
+        this.workflowFamilyResolver = workflowFamilyResolver;
     }
 
     @Override
     public FileUploadResponse createFile(FileUploadRequest request) {
+        if (request.getWorkflowId() == null || request.getWorkflowId().isBlank()) {
+            throw new IllegalArgumentException("workflowId is required");
+        }
         validateFileSize(request.getFileSize());
 
         String fileId = UUID.randomUUID().toString();
@@ -110,13 +119,8 @@ public class FileStorageServiceImpl implements FileStorageService {
     }
 
     @Override
-    public FileDownloadUrlResponse getDownloadUrl(String fileId) {
-        FileModel model = getFileModelOrThrow(fileId);
-        if (model.getUploadStatus() != FileUploadStatus.UPLOADED) {
-            throw new IllegalArgumentException(
-                    "File not yet uploaded: " + fileId + ", status=" + model.getUploadStatus());
-        }
-
+    public FileDownloadUrlResponse getDownloadUrl(String fileId, String workflowId) {
+        FileModel model = getFileModel(fileId, workflowId);
         String downloadUrl =
                 fileStorage.generateDownloadUrl(
                         model.getStoragePath(), properties.getSignedUrlExpiration());
@@ -185,6 +189,29 @@ public class FileStorageServiceImpl implements FileStorageService {
         response.setUploadStatus(FileUploadStatus.UPLOADED);
         response.setContentHash(info.getContentHash());
         return response;
+    }
+
+    private @NonNull FileModel getFileModel(String fileId, String workflowId) {
+        FileModel model = getFileModelOrThrow(fileId);
+        if (model.getUploadStatus() != FileUploadStatus.UPLOADED) {
+            throw new IllegalArgumentException(
+                    "File not yet uploaded: " + fileId + ", status=" + model.getUploadStatus());
+        }
+
+        if (model.getWorkflowId() == null || model.getWorkflowId().isBlank()) {
+            throw new AccessForbiddenException("File has no workflowId: " + fileId);
+        }
+
+        String defaultWorkflowId = properties.getDefaultWorkflowId();
+        if (defaultWorkflowId == null || !defaultWorkflowId.equals(workflowId)) {
+            Set<String> family = workflowFamilyResolver.getFamily(workflowId);
+            if (!family.contains(model.getWorkflowId())) {
+                throw new AccessForbiddenException(
+                        "workflowId %s is not in the workflow family of file %s"
+                                .formatted(workflowId, fileId));
+            }
+        }
+        return model;
     }
 
     private FileModel getFileModelOrThrow(String fileId) {

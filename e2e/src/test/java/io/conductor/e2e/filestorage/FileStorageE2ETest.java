@@ -184,7 +184,10 @@ class FileStorageE2ETest {
     @Test
     void fullRoundTripLocalStorage() throws Exception {
         byte[] payload = "the quick brown fox".getBytes();
-        Map<String, Object> created = createFile("rt.txt", "text/plain", payload.length, "wf-rt");
+        // Use the configured default-workflow-id so the family check is bypassed
+        // (e2e tests don't create real Conductor workflows in the DB)
+        Map<String, Object> created =
+                createFile("rt.txt", "text/plain", payload.length, "e2e-bypass");
         String fileId = fileIdFromResponse(created);
         String uploadUrl = created.get("uploadUrl").toString();
 
@@ -207,7 +210,7 @@ class FileStorageE2ETest {
                 client.execute(
                                 ConductorClientRequest.builder()
                                         .method(Method.GET)
-                                        .path("/files/wf-rt/" + fileId + "/download-url")
+                                        .path("/files/e2e-bypass/" + fileId + "/download-url")
                                         .build(),
                                 MAP_TYPE)
                         .getData();
@@ -216,6 +219,65 @@ class FileStorageE2ETest {
 
         byte[] read = Files.readAllBytes(Path.of(URI.create(downloadUrl)));
         assertArrayEquals(payload, read);
+    }
+
+    // ── workflowId scoping ────────────────────────────────────────────────────
+
+    @Test
+    void createFileWithoutWorkflowIdReturns400() {
+        Map<String, Object> body =
+                Map.of(
+                        "fileName", "no-wf.pdf",
+                        "contentType", "application/pdf",
+                        "fileSize", 1024);
+        try {
+            client.execute(
+                    ConductorClientRequest.builder()
+                            .method(Method.POST)
+                            .path("/files")
+                            .body(body)
+                            .build(),
+                    MAP_TYPE);
+            fail("Expected 400 — workflowId missing");
+        } catch (Exception e) {
+            assertTrue(
+                    e.getMessage().contains("workflowId"),
+                    "Expected workflowId error but got: " + e.getMessage());
+        }
+    }
+
+    @Test
+    void downloadWithUnrelatedWorkflowReturns403() throws Exception {
+        Map<String, Object> created =
+                createFile("scoped.bin", "application/octet-stream", 64, "e2e-bypass");
+        String fileId = fileIdFromResponse(created);
+        String uploadUrl = created.get("uploadUrl").toString();
+
+        // File must be UPLOADED before the family check is reached;
+        // without this the server returns 400 (not yet uploaded) instead of 403.
+        Path uploadPath = Path.of(URI.create(uploadUrl));
+        Files.createDirectories(uploadPath.getParent());
+        Files.write(uploadPath, new byte[64]);
+        client.execute(
+                ConductorClientRequest.builder()
+                        .method(Method.POST)
+                        .path("/files/" + fileId + "/upload-complete")
+                        .build(),
+                MAP_TYPE);
+
+        try {
+            client.execute(
+                    ConductorClientRequest.builder()
+                            .method(Method.GET)
+                            .path("/files/wf-unrelated/" + fileId + "/download-url")
+                            .build(),
+                    MAP_TYPE);
+            fail("Expected 403 — unrelated workflow");
+        } catch (Exception e) {
+            assertTrue(
+                    e.getMessage().contains("403") || e.getMessage().contains("forbidden"),
+                    "Expected 403 but got: " + e.getMessage());
+        }
     }
 
     private static Map<String, Object> createFile(

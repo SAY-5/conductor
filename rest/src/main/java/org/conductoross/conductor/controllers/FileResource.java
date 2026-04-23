@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
 
 import static com.netflix.conductor.rest.config.RequestMappingConstants.FILES;
 
@@ -41,7 +42,7 @@ public class FileResource {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Create a file record and get upload URL")
-    public FileUploadResponse createFile(@RequestBody FileUploadRequest request) {
+    public FileUploadResponse createFile(@Valid @RequestBody FileUploadRequest request) {
         return fileStorageService.createFile(request);
     }
 
@@ -61,7 +62,7 @@ public class FileResource {
     @Operation(summary = "Get presigned download URL")
     public FileDownloadUrlResponse getDownloadUrl(
             @PathVariable("workflowId") String workflowId, @PathVariable("fileId") String fileId) {
-        return fileStorageService.getDownloadUrl(fileId);
+        return fileStorageService.getDownloadUrl(fileId, workflowId);
     }
 
     @GetMapping("/{fileId}")

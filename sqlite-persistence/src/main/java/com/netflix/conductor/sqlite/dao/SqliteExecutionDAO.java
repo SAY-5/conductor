@@ -487,6 +487,15 @@ public class SqliteExecutionDAO extends SqliteBaseDAO
     }
 
     @Override
+    public List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId) {
+        String GET_WORKFLOWS_BY_PARENT_ID =
+                "SELECT json_data FROM workflow WHERE json_extract(json_data, '$.parentWorkflowId') = ?";
+        return queryWithTransaction(
+                GET_WORKFLOWS_BY_PARENT_ID,
+                q -> q.addParameter(parentWorkflowId).executeAndFetch(WorkflowModel.class));
+    }
+
+    @Override
     public boolean canSearchAcrossWorkflows() {
         return true;
     }

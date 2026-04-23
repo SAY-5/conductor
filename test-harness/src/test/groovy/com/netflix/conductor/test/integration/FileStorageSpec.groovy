@@ -36,7 +36,8 @@ import com.netflix.conductor.test.base.AbstractSpecification
 @TestPropertySource(properties = [
         "conductor.file-storage.enabled=true",
         "conductor.file-storage.type=local",
-        "conductor.file-storage.local.directory=build/tmp/file-storage-spec"
+        "conductor.file-storage.local.directory=build/tmp/file-storage-spec",
+        "conductor.file-storage.default-workflow-id=wf-test"
 ])
 class FileStorageSpec extends AbstractSpecification {
 
@@ -92,7 +93,7 @@ class FileStorageSpec extends AbstractSpecification {
         def fileId = FileIdToFileHandleIdConverter.toFileId(created.fileHandleId)
 
         when:
-        fileStorageService.getDownloadUrl(fileId)
+        fileStorageService.getDownloadUrl(fileId, 'wf-test')
 
         then:
         thrown(IllegalArgumentException)
@@ -109,7 +110,7 @@ class FileStorageSpec extends AbstractSpecification {
 
         when:
         def confirmed = fileStorageService.confirmUpload(fileId)
-        def download = fileStorageService.getDownloadUrl(fileId)
+        def download = fileStorageService.getDownloadUrl(fileId, 'wf-test')
 
         then:
         confirmed.uploadStatus == FileUploadStatus.UPLOADED
@@ -137,6 +138,7 @@ class FileStorageSpec extends AbstractSpecification {
         req.setFileName(name)
         req.setContentType(type)
         req.setFileSize(size)
+        req.setWorkflowId('wf-test')
         return req
     }
 }

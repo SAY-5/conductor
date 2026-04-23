@@ -487,6 +487,15 @@ public class PostgresExecutionDAO extends PostgresBaseDAO
     }
 
     @Override
+    public List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId) {
+        String GET_WORKFLOWS_BY_PARENT_ID =
+                "SELECT json_data FROM workflow WHERE json_data->>'parentWorkflowId' = ? FOR SHARE SKIP LOCKED";
+        return queryWithTransaction(
+                GET_WORKFLOWS_BY_PARENT_ID,
+                q -> q.addParameter(parentWorkflowId).executeAndFetch(WorkflowModel.class));
+    }
+
+    @Override
     public boolean canSearchAcrossWorkflows() {
         return true;
     }

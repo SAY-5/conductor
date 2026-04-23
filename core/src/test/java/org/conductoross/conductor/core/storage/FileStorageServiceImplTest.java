@@ -12,13 +12,27 @@
  */
 package org.conductoross.conductor.core.storage;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 import org.conductoross.conductor.core.exception.FileStorageException;
-import org.conductoross.conductor.model.file.*;
+import org.conductoross.conductor.model.FileModel;
+import org.conductoross.conductor.model.file.FileDownloadUrlResponse;
+import org.conductoross.conductor.model.file.FileHandle;
+import org.conductoross.conductor.model.file.FileIdToFileHandleIdConverter;
+import org.conductoross.conductor.model.file.FileUploadCompleteResponse;
+import org.conductoross.conductor.model.file.FileUploadRequest;
+import org.conductoross.conductor.model.file.FileUploadResponse;
+import org.conductoross.conductor.model.file.FileUploadStatus;
+import org.conductoross.conductor.model.file.FileUploadUrlResponse;
+import org.conductoross.conductor.model.file.MultipartInitResponse;
+import org.conductoross.conductor.model.file.StorageType;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.netflix.conductor.core.exception.AccessForbiddenException;
 import com.netflix.conductor.core.exception.ConflictException;
 import com.netflix.conductor.core.exception.NonTransientException;
 import com.netflix.conductor.core.exception.NotFoundException;
@@ -32,12 +46,16 @@ public class FileStorageServiceImplTest {
     private FileStorageProperties properties;
     private FileStorageServiceImpl service;
 
+    private static final String WORKFLOW_ID = "wf-test";
+
     @Before
     public void setUp() {
         fileStorage = new StubFileStorage();
         fileMetadataDAO = new StubFileMetadataDAO();
         properties = new FileStorageProperties();
-        service = new FileStorageServiceImpl(fileStorage, fileMetadataDAO, properties);
+        service =
+                new FileStorageServiceImpl(
+                        fileStorage, fileMetadataDAO, properties, new StubWorkflowFamilyResolver());
     }
 
     @Test
@@ -114,7 +132,7 @@ public class FileStorageServiceImplTest {
         simulateFileOnStorage(fileId);
         service.confirmUpload(fileId);
 
-        FileDownloadUrlResponse response = service.getDownloadUrl(fileId);
+        FileDownloadUrlResponse response = service.getDownloadUrl(fileId, WORKFLOW_ID);
 
         assertEquals(
                 FileIdToFileHandleIdConverter.toFileHandleId(fileId), response.getFileHandleId());
@@ -125,7 +143,118 @@ public class FileStorageServiceImplTest {
     @Test(expected = IllegalArgumentException.class)
     public void testGetDownloadUrlNotUploaded() {
         String fileId = createTestFileId();
-        service.getDownloadUrl(fileId);
+        service.getDownloadUrl(fileId, WORKFLOW_ID);
+    }
+
+    // ── Upload enforcement ────────────────────────────────────────────────────
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testCreateFileRequiresWorkflowId() {
+        FileUploadRequest request = new FileUploadRequest();
+        request.setFileName("f.pdf");
+        request.setContentType("application/pdf");
+        request.setFileSize(1024);
+        // workflowId intentionally omitted
+        service.createFile(request);
+    }
+
+    // ── Download enforcement ──────────────────────────────────────────────────
+
+    @Test(expected = AccessForbiddenException.class)
+    public void testDownloadForbiddenWhenFileHasNoWorkflowId() {
+        String fileId = UUID.randomUUID().toString();
+        FileModel model = uploadedModelWithNoWorkflowId(fileId);
+        fileMetadataDAO.createFileMetadata(model);
+        fileStorage.putFile(model.getStoragePath(), new byte[] {1});
+
+        service.getDownloadUrl(fileId, WORKFLOW_ID);
+    }
+
+    @Test(expected = AccessForbiddenException.class)
+    public void testDownloadForbiddenWhenCallerNotInFamily() {
+        String fileId = createTestFileId();
+        simulateFileOnStorage(fileId);
+        service.confirmUpload(fileId);
+
+        service.getDownloadUrl(fileId, "unrelated-workflow");
+    }
+
+    @Test
+    public void testDownloadAllowedWithDefaultWorkflowId() {
+        properties.setDefaultWorkflowId("default-wf");
+        String fileId = createTestFileId();
+        simulateFileOnStorage(fileId);
+        service.confirmUpload(fileId);
+
+        FileDownloadUrlResponse response = service.getDownloadUrl(fileId, "default-wf");
+        assertNotNull(response.getDownloadUrl());
+    }
+
+    @Test(expected = AccessForbiddenException.class)
+    public void testDownloadForbiddenWhenDefaultWorkflowIdNotConfiguredAndCallerNotInFamily() {
+        // defaultWorkflowId is null by default — must use family check
+        String fileId = createTestFileId();
+        simulateFileOnStorage(fileId);
+        service.confirmUpload(fileId);
+
+        service.getDownloadUrl(fileId, "other-workflow");
+    }
+
+    @Test
+    public void testDownloadAllowedForFamilyMember() {
+        // StubWorkflowFamilyResolver includes WORKFLOW_ID in the family
+        String fileId = createTestFileId();
+        simulateFileOnStorage(fileId);
+        service.confirmUpload(fileId);
+
+        FileDownloadUrlResponse response = service.getDownloadUrl(fileId, WORKFLOW_ID);
+        assertNotNull(response.getDownloadUrl());
+    }
+
+    @Test
+    public void testDownloadAllowedForChildWorkflowAccessingParentFile() {
+        // File owned by the parent; child workflow requests it.
+        // Resolver says child's family = {child, parent} → access granted.
+        String parentId = "wf-parent";
+        String childId = "wf-child";
+        FileStorageServiceImpl svc =
+                new FileStorageServiceImpl(
+                        fileStorage,
+                        fileMetadataDAO,
+                        properties,
+                        wfId -> wfId.equals(childId) ? Set.of(childId, parentId) : Set.of(wfId));
+
+        FileUploadResponse created =
+                svc.createFile(newRequestWithWorkflow("parent-file.bin", parentId));
+        String fileId = FileIdToFileHandleIdConverter.toFileId(created.getFileHandleId());
+        simulateFileOnStorage(fileId);
+        svc.confirmUpload(fileId);
+
+        FileDownloadUrlResponse response = svc.getDownloadUrl(fileId, childId);
+        assertNotNull(response.getDownloadUrl());
+    }
+
+    @Test
+    public void testDownloadAllowedForParentWorkflowAccessingChildFile() {
+        // File owned by the child; parent workflow requests it.
+        // Resolver says parent's family = {parent, child} → access granted.
+        String parentId = "wf-parent";
+        String childId = "wf-child";
+        FileStorageServiceImpl svc =
+                new FileStorageServiceImpl(
+                        fileStorage,
+                        fileMetadataDAO,
+                        properties,
+                        wfId -> wfId.equals(parentId) ? Set.of(parentId, childId) : Set.of(wfId));
+
+        FileUploadResponse created =
+                svc.createFile(newRequestWithWorkflow("child-file.bin", childId));
+        String fileId = FileIdToFileHandleIdConverter.toFileId(created.getFileHandleId());
+        simulateFileOnStorage(fileId);
+        svc.confirmUpload(fileId);
+
+        FileDownloadUrlResponse response = svc.getDownloadUrl(fileId, parentId);
+        assertNotNull(response.getDownloadUrl());
     }
 
     @Test
@@ -189,11 +318,36 @@ public class FileStorageServiceImplTest {
         request.setFileName(name);
         request.setContentType(contentType);
         request.setFileSize(size);
+        request.setWorkflowId(WORKFLOW_ID);
+        return request;
+    }
+
+    private FileUploadRequest newRequestWithWorkflow(String name, String workflowId) {
+        FileUploadRequest request = new FileUploadRequest();
+        request.setFileName(name);
+        request.setContentType("application/octet-stream");
+        request.setFileSize(64);
+        request.setWorkflowId(workflowId);
         return request;
     }
 
     private void simulateFileOnStorage(String fileId) {
         String storagePath = fileMetadataDAO.getFileMetadata(fileId).getStoragePath();
         fileStorage.putFile(storagePath, new byte[] {1, 2, 3});
+    }
+
+    private FileModel uploadedModelWithNoWorkflowId(String fileId) {
+        FileModel model = new FileModel();
+        model.setFileId(fileId);
+        model.setFileName("test.bin");
+        model.setContentType("application/octet-stream");
+        model.setFileSize(1);
+        model.setStorageType(StorageType.LOCAL);
+        model.setStoragePath("files/" + fileId + "/test.bin");
+        model.setUploadStatus(FileUploadStatus.UPLOADED);
+        model.setWorkflowId(null);
+        model.setCreatedAt(Instant.now());
+        model.setUpdatedAt(Instant.now());
+        return model;
     }
 }

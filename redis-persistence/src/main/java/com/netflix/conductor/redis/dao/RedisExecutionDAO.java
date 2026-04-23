@@ -578,6 +578,12 @@ public class RedisExecutionDAO extends BaseDynoDAO
     }
 
     @Override
+    public List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId) {
+        throw new UnsupportedOperationException(
+                "This method is not implemented in RedisExecutionDAO. Please use ExecutionDAOFacade instead.");
+    }
+
+    @Override
     public boolean canSearchAcrossWorkflows() {
         return false;
     }

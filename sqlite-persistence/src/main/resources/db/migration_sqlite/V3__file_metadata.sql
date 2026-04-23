@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS file_metadata (
     storage_type            VARCHAR(50)   NOT NULL,
     storage_path            VARCHAR(2048) NOT NULL,
     upload_status           VARCHAR(50)   NOT NULL DEFAULT 'UPLOADING',
-    workflow_id             VARCHAR(255),
+    workflow_id             VARCHAR(255)  NOT NULL,
     task_id                 VARCHAR(255),
     created_at              TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at              TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP

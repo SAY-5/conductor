@@ -618,6 +618,12 @@ public class CassandraExecutionDAO extends CassandraBaseDAO
     }
 
     @Override
+    public List<WorkflowModel> getWorkflowsByParentId(String parentWorkflowId) {
+        throw new UnsupportedOperationException(
+                "This method is not implemented in CassandraExecutionDAO. Please use ExecutionDAOFacade instead.");
+    }
+
+    @Override
     public boolean canSearchAcrossWorkflows() {
         return false;
     }
